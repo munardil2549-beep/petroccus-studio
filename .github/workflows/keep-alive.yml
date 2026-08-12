@@ -1,0 +1,48 @@
+# =====================================================================
+#  Keep the free Supabase project awake
+#  -------------------------------------------------------------------
+#  Supabase pauses free projects after 1 week of inactivity, and a paused
+#  project means sign-in fails until you un-pause it by hand. This sends
+#  one harmless request every 3 days so that never happens.
+#
+#  Save as:  .github/workflows/keep-alive.yml
+#
+#  Then add two repository secrets
+#  (Settings → Secrets and variables → Actions → New repository secret):
+#     SUPABASE_URL       https://xxxxxxxx.supabase.co
+#     SUPABASE_ANON_KEY  your anon / public key
+#
+#  Use the ANON key here, never the service_role key.
+# =====================================================================
+name: Keep Supabase awake
+
+on:
+  schedule:
+    - cron: "17 3 */3 * *"     # 03:17 UTC, every 3 days
+  workflow_dispatch:            # lets you run it manually from the Actions tab
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping the REST endpoint
+        env:
+          URL: ${{ secrets.SUPABASE_URL }}
+          KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then
+            echo "::error::SUPABASE_URL or SUPABASE_ANON_KEY secret is missing."
+            exit 1
+          fi
+          # RLS means this returns an empty list — which is exactly the point:
+          # the query still counts as database activity.
+          code=$(curl -s -o /dev/null -w "%{http_code}" \
+            "$URL/rest/v1/studio_state?select=user_id&limit=1" \
+            -H "apikey: $KEY" \
+            -H "Authorization: Bearer $KEY")
+          echo "HTTP $code"
+          # 200 = awake. 401/403 also prove the project answered.
+          case "$code" in
+            200|401|403) echo "Project is awake." ;;
+            *) echo "::error::Unexpected status $code — the project may be paused."; exit 1 ;;
+          esac
